@@ -85,11 +85,63 @@ function isLabourOnlyRepair(note) {
   return LABOUR_ONLY_REPAIRS.some((re) => re.test(n));
 }
 
-// "R/R" = repair-or-replace. These often legitimately need NO part (rewire,
-// disconnect, weld — e.g. HINGE BUTT), so they're exempt from the "No Parts"
-// check (B). Matches R/R, R\R, R&R, "R / R", etc.
-const RR_RE = /\bR\s*[/\\&]\s*R\b/i;
+/*
+ * "R/R" = repair-or-replace. These often legitimately need NO part (rewire,
+ * disconnect, weld — e.g. HINGE BUTT), so they are exempt from the "No Parts"
+ * check (B).
+ *
+ * Spelled out as well as abbreviated. SO-13326's service reads "REPAIR OR
+ * REPLACE" with no slash in it at all, so matching only R/R, R\R and R&R left
+ * the longhand form flagged for a part it never needed.
+ */
+const RR_RE = /\bR\s*[/\\&]\s*R\b|\brepair\b[\s/\\&,-]{0,3}\b(or|and)?\b[\s/\\&,-]{0,3}\breplace(ment)?\b/i;
 function isRR(note) { return RR_RE.test(note || ''); }
+
+/*
+ * On an R/R item, WHICH of the two happened is only in the write-up.
+ *
+ * The service name covers both outcomes, so it cannot answer the question on its
+ * own. SO-13326's correction said the wiring was fixed — nothing was consumed
+ * and there was nothing to charge for. The same service name on the next order
+ * may have had the component swapped, and there a missing part is the finding,
+ * not a false alarm. So the cause, correction and notes decide:
+ *
+ *   replaced  a component went in -> a part IS expected, and R/R stops excusing
+ *             its absence
+ *   repaired  it was mended in place -> no part expected
+ *   silent    nothing readable either way -> R/R keeps the benefit of the doubt,
+ *             exactly as before
+ *
+ * Replacement is tested FIRST: "could not repair, replaced the connector" says
+ * both, and the part is what matters.
+ *
+ * These are applied ONLY to the write-up, never to the service name — the name
+ * itself contains the word "replace" on every R/R item.
+ */
+const REPLACED_RE = /\b(replac(e|ed|ing|ement)|swap(ped)?|new\s+(one|unit|part|harness|valve|hose|light|lamp|bulb|sensor|switch|connector|pigtail|receptacle)|install(ed)?\s+(a\s+|the\s+)?new)\b/i;
+const REPAIRED_RE = /\b(repair(ed)?|fix(ed)?|splic(e|ed|ing)|solder(ed)?|re-?wir(e|ed|ing)|re-?seat(ed)?|re-?secur(e|ed)|re-?attach(ed)?|re-?connect(ed)?|re-?rout(e|ed)|re-?terminat(e|ed)|tighten(ed)?|adjust(ed)?|clean(ed)?|weld(ed)?|straighten(ed)?|patch(ed)?|crimp(ed)?)\b/i;
+
+/**
+ * What the write-up says actually happened: 'replaced' | 'repaired' | ''.
+ * '' means the write-up could not be read or does not say — never "no part".
+ */
+function workDone(ai) {
+  const notes = ((ai && ai.notes) || []).map((n) => (n && n.text) || '').join('  •  ');
+  const text = [(ai && ai.correction) || '', (ai && ai.cause) || '', notes]
+    .filter(Boolean).join('  •  ');
+  if (!text) return '';
+  if (REPLACED_RE.test(text)) return 'replaced';
+  if (REPAIRED_RE.test(text)) return 'repaired';
+  return '';
+}
+
+/**
+ * Does the R/R exemption still hold for this item? Only while the write-up has
+ * not said a component was replaced.
+ */
+function rrExcusesNoParts(ai) {
+  return isRR(ai && ai.originalNote) && workDone(ai) !== 'replaced';
+}
 
 // Services that are SUPPOSED to be billed at zero hours. The work is recorded
 // on the order but carries no labour time, so Check D must not read 0.00 as
@@ -170,6 +222,15 @@ const NO_PART_NEEDED_PATTERNS = [
   /\b(shop|truck|van|service\s*truck|stock|inventory)\s*suppl(y|ies)\b/i,
   /\b(from|used|using|off|out\s+of|had)\b[^.]{0,25}\bsuppl(y|ies)\b/i,
 ];
+/* Says why an R/R item was flagged anyway, so the reader can see it came from
+ * the write-up and not from the service name. */
+function replacedNote(ai) {
+  if (!isRR(ai && ai.originalNote) || workDone(ai) !== 'replaced') return '';
+  const src = ((ai && ai.correction) || (ai && ai.cause) || '').trim();
+  return ' The write-up says a component was REPLACED'
+    + (src ? ' ("' + src.slice(0, 90) + '")' : '') + ', so a part is expected.';
+}
+
 function notesJustifyNoParts(notes) {
   if (!notes || !notes.length) return false;
   const text = notes.map((n) => n.text || '').join('  •  ');
@@ -257,10 +318,11 @@ function runAudit(so, opts = {}) {
 
     // Check B — marked No Parts but billed repair labor.
     // Exempt: shop-supply services (e.g. hand rubbers/seals), R/R (repair-or-replace)
-    // services that often need no part, AND any item whose notes explain a part
+    // services that often need no part — but only while the write-up has not said
+    // a component was REPLACED — AND any item whose notes explain a part
     // wasn't needed (e.g. "no parts needed", "part not needed").
     if (ai.noParts && ai.actualHours > 0 && cls.isRepair && !cls.isInspection
-        && !isShopSupply(ai.originalNote) && !isRR(ai.originalNote) && !notesJustifyNoParts(ai.notes)
+        && !isShopSupply(ai.originalNote) && !rrExcusesNoParts(ai) && !notesJustifyNoParts(ai.notes)
         // Heating and straightening bent metal, welding, realigning: labour only.
         && !isLabourOnlyRepair(ai.originalNote)
         && !siblingCarriesParts(so, ai)
@@ -271,7 +333,8 @@ function runAudit(so, opts = {}) {
         check: 'B', severity: 'blocker', technician: tech,
         title: 'Parts not added to ' + label,
         detail: 'Billed ' + ai.actualHours.toFixed(2) + ' hr of repair work ("' +
-          (ai.originalNote || '').slice(0, 60) + '") but marked No Parts.',
+          (ai.originalNote || '').slice(0, 60) + '") but marked No Parts.' +
+          replacedNote(ai),
       });
     }
 
@@ -293,8 +356,7 @@ function runAudit(so, opts = {}) {
 module.exports = {
   classify, runAudit, isServiceCall, isRR, isShopSupply, isPhotoExempt, isLabourOnlyRepair, siblingCarriesParts, normService,
   isZeroHourService, ZERO_HOUR_SERVICES, SHOP_SUPPLY_NOTES,
-  inspectionCoveredBySoPhotos, INSPECTION_SO_PHOTO_MIN, INSP_KW, REP_KW,
-};
+  inspectionCoveredBySoPhotos, INSPECTION_SO_PHOTO_MIN, INSP_KW, REP_KW, workDone, rrExcusesNoParts};
 
 /* ----------------------------------------------------------------------------
  * OPEN SERVICE ORDERS
@@ -374,14 +436,15 @@ function runOpenAudit(so, opts = {}) {
     // O5 — a repair with no parts. R/R legitimately needs none, and the same
     // exemptions as Check B apply so the two sections agree with each other.
     if (ai.noParts && cls.isRepair && !cls.isInspection
-        && !isRR(ai.originalNote) && !isShopSupply(ai.originalNote)
+        && !rrExcusesNoParts(ai) && !isShopSupply(ai.originalNote)
         && !isZeroHourService(ai.originalNote) && !notesJustifyNoParts(ai.notes)
         && !isLabourOnlyRepair(ai.originalNote)
         && !siblingCarriesParts(so, ai)) {
       findings.push({
         check: 'O5', severity: 'warning', technician: tech,
         title: 'No parts on ' + label,
-        detail: `Repair work ("${(ai.originalNote || '').slice(0, 60)}") is marked No Parts.`,
+        detail: `Repair work ("${(ai.originalNote || '').slice(0, 60)}") is marked No Parts.`
+          + replacedNote(ai),
       });
     }
 

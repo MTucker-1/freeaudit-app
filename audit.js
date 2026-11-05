@@ -113,6 +113,60 @@ function extractServiceOrderInPage() {
     });
 
     const originalNote = textOf(c.querySelector('.soai-original-note-container p'));
+
+    /*
+     * The write-up: Complaint, Cause, Correction.
+     *
+     * Needed because the service NAME often cannot settle a question on its own.
+     * "REPAIR OR REPLACE" covers both outcomes, and which one happened is only in
+     * the correction — SO-13326's said the wiring was fixed, so there was nothing
+     * to charge for, while the same service name on the next order may have had a
+     * component swapped, where a missing part is the real finding.
+     *
+     * Read by LABEL, and by field name on any editable control, rather than by a
+     * per-item id: the ids differ per action item and the markup differs between
+     * an open and a closed order, while the labels are what a person reads off
+     * the page. Every lookup is wrapped — an unsupported selector would otherwise
+     * throw inside page.evaluate and take the whole order extraction with it.
+     *
+     * A field that cannot be found comes back EMPTY, and every caller treats
+     * empty as "not known" rather than as "nothing was written". Nothing is
+     * cleared on the strength of a field we failed to read.
+     */
+    const fieldText = (names) => {
+      const q = (sel) => { try { return c.querySelector(sel); } catch (e) { return null; } };
+      for (const n of names) {
+        for (const sel of [
+          'textarea[name*="' + n + '" i]', 'textarea[id*="' + n + '" i]',
+          'input[name*="' + n + '" i]', '[id^="' + n + '"]',
+          '.soai-' + n + '-container p', '.soai-' + n + '-container',
+        ]) {
+          const el = q(sel);
+          if (!el) continue;
+          const v = (el.value != null && el.value !== '') ? String(el.value) : textOf(el);
+          if (v && v.trim()) return v.trim();
+        }
+      }
+      // A leaf element whose WHOLE text is the field name; the value sits in the
+      // next element, or is the remainder of the label's parent.
+      const re = new RegExp('^\\s*(' + names.join('|') + ')\\s*:?\\s*$', 'i');
+      let els = [];
+      try { els = [...c.querySelectorAll('b, strong, label, span, div, th, td, h4, h5, h6, p')]; } catch (e) { els = []; }
+      for (const el of els) {
+        if (!re.test(textOf(el))) continue;
+        const sib = el.nextElementSibling;
+        if (sib && textOf(sib)) return textOf(sib);
+        const parent = el.parentElement;
+        if (parent) {
+          const rest = textOf(parent).replace(/^\s*[A-Za-z ]{3,24}\s*:?\s*/, '').trim();
+          if (rest && rest.toLowerCase() !== textOf(el).toLowerCase()) return rest;
+        }
+      }
+      return '';
+    };
+    const complaint = fieldText(['complaint']);
+    const cause = fieldText(['cause']);
+    const correction = fieldText(['correction', 'corrective action']);
     const invoicedHours = parseFloat(textOf(c.querySelector('#invoicedHours' + id))) || 0;
     const actualHours = parseFloat(textOf(c.querySelector('#actualHours' + id))) || 0;
 
@@ -151,6 +205,7 @@ function extractServiceOrderInPage() {
 
     actionItems.push({
       id, number, status, stepStatus, needsQuote, technician: tech, originalNote,
+      complaint, cause, correction,
       invoicedHours, actualHours, noParts, photoCount, noteCount,
     });
   });
@@ -3829,7 +3884,7 @@ async function runAddrModalProbe(page, context) {
  * Entry point.
  * -------------------------------------------------------------------------- */
 // Allow requiring this file (e.g. for offline parser tests) without launching a browser.
-if (require.main !== module) { module.exports = { loadSheetCompletionMap, extractTabCompletion, buildMapFromTabs, sheetPeriodRank, driveTimeFindings, photoRefsFrom, unitVariants, lookupUnit, writeJson, writeCsv, writeHtml, writeOpenHtml, openRoster, openOrderOwner }; }
+if (require.main !== module) { module.exports = { loadSheetCompletionMap, extractTabCompletion, buildMapFromTabs, sheetPeriodRank, driveTimeFindings, photoRefsFrom, unitVariants, lookupUnit, writeJson, writeCsv, writeHtml, writeOpenHtml, openRoster, openOrderOwner, extractServiceOrderInPage }; }
 
 if (require.main === module) (async () => {
   // Open the Vorto portal so a person can sign in (session saved to .vorto-profile).
