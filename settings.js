@@ -36,6 +36,28 @@ const DEFAULTS = {
   // second inspection is not billed on a unit done days earlier. Reads one extra
   // page per UNIT — cached, so several orders on the same unit cost one read.
   showLastInspection: true,
+  /*
+   * How often each inspection programme comes due, in days — what decides
+   * whether a recent inspection is called out or is simply the next one in the
+   * cycle.
+   *
+   *   BIT          every 90 days. California only.
+   *   Annual DOT   once a year, in every market INCLUDING California.
+   *
+   * A California unit is on BOTH at once and they run on separate clocks, so the
+   * report tracks them separately: the BIT on its 90-day cycle, and the annual
+   * on its own, so an annual that has gone overdue is still visible on a unit
+   * whose BIT was done last week. Judging them as one clock either hides the
+   * overdue annual or marks a BIT red for being due.
+   *
+   * Correct a cadence here rather than in inspections.js.
+   */
+  inspectionCycleBitDays: 90,
+  inspectionCycleAnnualDays: 365,
+  /* An inspection is routinely done a little ahead of its date, so the last
+   * share of the cycle counts as "due anyway" and is not flagged. 0.8 on a
+   * 90-day cycle means anything 72 days or older is left alone. */
+  inspectionEarlyOkPct: 0.8,
   // Check A: an inspection action item with no photos of its own is not flagged
   // when the SERVICE ORDER itself carries at least this many attachments — the
   // trailer photos are routinely attached at the top of the order rather than

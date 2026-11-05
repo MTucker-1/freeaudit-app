@@ -701,12 +701,21 @@ async function runFull(page, context) {
         // ONLY to inspection orders (BIT, DOT/PM, PM Only). Service calls and pure repairs
         // aren't on the tracker and must NOT be flagged. (Vorto Check H still applies to all.)
         const hasInspection = so.actionItems.some((a) => classify(a.originalNote).isInspection);
+        /* The inspection wording on THIS order, which is what says whether the
+         * unit is on California's 90-day BIT cycle or an annual DOT/FHWA one. */
+        const inspectionText = so.actionItems
+          .filter((a) => classify(a.originalNote).isInspection)
+          .map((a) => a.originalNote || '').join(' | ');
 
         // Check G — is this unit marked complete in the current-year tracker tabs?
         const unitNum = so.unitNumber || r.unit;
         let sheetComplete; let sheetStatus;
+        /* Kept beyond Check G: the row also carries this unit's annual DOT
+         * expiry, which the inspection section below reads. */
+        let sheetEntry = null;
         if (sheet) {
           const entry = lookupUnit(sheet, unitNum);
+          sheetEntry = entry;
           sheetComplete = !!(entry && entry.complete);
           /* "Not found" is only an answer when we actually read every tracker.
            * When one was skipped (an API quota trip drops a whole tracker), the
@@ -757,12 +766,29 @@ async function runFull(page, context) {
           }
         }
 
+        /* Each programme this unit is on, judged against its own clock. A
+         * California unit is on two — a 90-day BIT and the annual DOT — so one
+         * line cannot answer for both: it would either hide an overdue annual
+         * or call a BIT a double bill for being due. */
+        const inspectionPrograms = inspections.programStatus(lastInsp, inspectionText, CONFIG, sheetEntry);
+        /* Only for an order whose inspection names no programme and whose unit
+         * has none in its history either, where there is no cadence to judge
+         * against at all. */
+        let inspectionDue = null;
+        if (!inspectionPrograms.length && lastInsp && lastInsp.known && lastInsp.last) {
+          inspectionDue = inspections.dueState(
+            inspectionText + ' ' + (lastInsp.last.service || ''),
+            lastInsp.last.daysAgo, CONFIG,
+          );
+        }
+
         results.push({
           soNumber: so.soNumber, url: page.url(), repairOrderId: r.repairOrderId,
           customerName: so.customerName || r.customer, unitNumber: unitNum,
           customerUnitId: so.customerUnitId || '',
           serviceWriter: r.serviceWriter || '', technicians, poNumber: r.poNumber,
           sheetComplete, sheetStatus, notes, serviceCall, lastInspection: lastInsp,
+          inspectionPrograms, inspectionDue,
           actionItemCount: so.actionItems.length, findings,
           // What each action item was FOR, keyed by its number. The photo viewer
           // shows this beside the image — "AI 3" alone doesn't say whether you
@@ -1458,12 +1484,57 @@ function extractTabCompletion(rows) {
   for (let c = 0; c < maxC; c++) if (c !== unitCol && statusScore[c] > sbest) { sbest = statusScore[c]; statusCol = c; }
   if (statusCol < 0) return []; // can't tell completion on this tab
 
+  /*
+   * 3) The annual DOT expiry, on the tabs that carry it.
+   *
+   * California's units are on two programmes at once — a BIT every 90 days and
+   * the annual DOT once a year — and the SoCal tracker already holds the real
+   * answer for the annual in "DOT Annual Exp". Reading it here means the report
+   * can say when the annual is actually due instead of counting a year off the
+   * last one in service history, which drifts and cannot see a date the office
+   * has corrected on the list.
+   *
+   * The label is searched for across the LEADING ROWS rather than taken from
+   * headerRow: on the SoCal tracker the label row also carries a unit id in the
+   * unit column, so that row reads as data and headerRow lands on the blank
+   * title row above it. Tabs without these columns simply contribute nothing.
+   */
+  const labelCol = (re) => {
+    for (let r = 0; r < Math.min(8, R); r++) {
+      for (let c = 0; c < maxC; c++) if (re.test(sval(r, c))) return c;
+    }
+    return -1;
+  };
+  const expCol = labelCol(/^\s*(dot\s*)?annual\s*(dot\s*)?exp(iry|ires|iration)?\b/i);
+  const dotStatusCol = labelCol(/^\s*dot\s*status\s*$/i);
+
+  /*
+   * A label row can itself hold a unit id in the unit column, so headerRow lands
+   * on the blank title row above it and the labels are read as data. The SoCal
+   * tracker is like this — ALMZ3134DV sits in the header of "Full Data 2015 (+)"
+   * — and it came back as a unit whose status is the word "Status" and whose
+   * annual expiry is the words "DOT Annual Exp". Rows in the leading block that
+   * are plainly labels are skipped instead. Three or more label words is the
+   * bar, so a real row cannot trip it.
+   */
+  const HEADER_WORDS = /^(status|mt\s*#|unit|unit\s*#|last\s*inspected|current\s*region|current\s*facility|facility\s*address|date\s*completed|empty\s*flag|notes|urgent|(dot\s*)?annual\s*(dot\s*)?exp(iry|ires|iration)?|dot\s*status|dot\s*\/\s*pm\s*performed)$/i;
+  const isLabelRow = (r) => {
+    let hits = 0;
+    for (let c = 0; c < maxC; c++) if (HEADER_WORDS.test(sval(r, c))) hits += 1;
+    return hits >= 3;
+  };
+  const leading = Math.min(8, R);
+
   const out = [];
   for (let r = headerRow + 1; r < R; r++) {
     const unit = uval(r, unitCol);
     if (!UNIT_RE.test(unit)) continue;
+    if (r < leading && isLabelRow(r)) continue;
     const status = sval(r, statusCol);
-    out.push({ unit, status, complete: COMPLETE_RE.test(status) });
+    const rec = { unit, status, complete: COMPLETE_RE.test(status) };
+    if (expCol >= 0 && sval(r, expCol)) rec.annualExp = sval(r, expCol);
+    if (dotStatusCol >= 0 && sval(r, dotStatusCol)) rec.annualStatus = sval(r, dotStatusCol);
+    out.push(rec);
   }
   return out;
 }
@@ -1598,7 +1669,21 @@ function buildMapFromTabs(tabs) {
       const prev = map.get(e.unit);
       const newer = !prev || rank > prev.rank;
       const sameRunAndBetter = prev && rank === prev.rank && !prev.complete && e.complete;
-      if (newer || sameRunAndBetter) map.set(e.unit, { status: e.status || '(blank)', complete: e.complete, tab: name, rank, sheetTitle });
+      /* The annual expiry is a fact about the UNIT, not about this quarter's
+       * work, and only some tabs carry those columns. Keep one already found
+       * rather than letting a higher-ranked tab without them erase it — and let
+       * a lower-ranked tab fill it in if it is the only one that has it. */
+      const annualOf = (src) => (src && (src.annualExp || src.annualStatus)
+        ? { annualExp: src.annualExp || '', annualStatus: src.annualStatus || '', annualTab: src.annualTab || name }
+        : null);
+      if (newer || sameRunAndBetter) {
+        map.set(e.unit, {
+          status: e.status || '(blank)', complete: e.complete, tab: name, rank, sheetTitle,
+          ...(annualOf(e) || annualOf(prev) || {}),
+        });
+      } else if (prev && !prev.annualExp && !prev.annualStatus && annualOf(e)) {
+        Object.assign(prev, annualOf(e));
+      }
       // Index every way this unit could be written, so a differently-formatted
       // number on the service order still finds it.
       for (const v of unitVariants(e.unit)) {
@@ -1940,6 +2025,13 @@ function writeJson(results, dupInfo = {}, allPhotos = []) {
       // order. null when the lookup did not run; known:false when it ran and
       // could not answer. Never conflate either with "never inspected".
       lastInspection: r.lastInspection || null,
+      // One entry per programme the unit is on — a California unit has both a
+      // BIT and an annual DOT — each with { label, cycleDays, dueInDays, last,
+      // billing, state }, state being too-soon | overdue | current | none.
+      inspectionPrograms: r.inspectionPrograms || [],
+      // Only set when no programme could be named at all: { program, cycleDays,
+      // dueInDays, tooSoon }.
+      inspectionDue: r.inspectionDue || null,
       sheetComplete: r.sheetComplete ?? null,
       sheetStatus: r.sheetStatus || null,
       vorto: r.vorto || null,
@@ -2099,16 +2191,81 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
     let inspBadge = '';
     if (r.lastInspection) {
       const li = r.lastInspection;
+      const progs = r.inspectionPrograms || [];
       if (!li.known) {
         inspBadge = `<span class="sheet warn" title="${esc(li.why || '')}">Last inspection: unknown</span>`;
+      } else if (progs.length) {
+        /* One badge PER PROGRAMME, because a California unit is on two clocks:
+         * a 90-day BIT and the annual DOT. Red is reserved for the double-bill
+         * case — this order billing a programme whose last one is still well
+         * inside its cycle. An overdue cycle is amber instead: it means the work
+         * is owed, not that this order is wrong. The cycle each judgement was
+         * made against is in the tooltip, so a wrong cadence shows on the report
+         * instead of hiding in a colour. */
+        inspBadge = progs.map((p) => {
+          /* The annual read off the tracker's own "DOT Annual Exp" column. It
+           * states an expiry date rather than a gap since the last one, so it
+           * prints as a date and the colour follows the date: amber once it is
+           * due or past, red only if this order is billing an annual that is
+           * nowhere near due. */
+          if (p.source === 'tracker') {
+            if (p.state === 'unreadable') {
+              return `<span class="sheet" title="${esc('The tracker has "' + p.expRaw
+                + '" in its annual DOT expiry column for this unit, which could not be read as a date')}">`
+                + `${esc(p.label)}: expiry "${esc(p.expRaw)}" unreadable</span>`;
+            }
+            const n = p.dueInDays;
+            const cls = p.state === 'too-soon' ? 'sheet no'
+              : (p.state === 'overdue' || p.state === 'due-soon') ? 'sheet warn' : 'sheet yes';
+            const text = n < 0
+              ? `${esc(p.label)}: EXPIRED ${esc(p.exp)} (${-n}d ago)`
+              : `${esc(p.label)}: expires ${esc(p.exp)} (in ${n}d)`;
+            let why = `From the tracker's annual DOT expiry column`
+              + `${p.trackerStatus ? ' (DOT status: ' + p.trackerStatus + ')' : ''}.`;
+            if (p.state === 'too-soon') {
+              why += ` This order bills an annual, but the one on record does not expire for ${n} days`
+                + ` — inside ${p.window} days of expiry it would be the scheduled work.`;
+            } else if (p.state === 'overdue') {
+              why += ' The annual has run out — this unit needs one.';
+            } else if (p.state === 'due-soon') {
+              why += ` Due within ${p.window} days, so now is the time.`;
+            }
+            return `<span class="${cls}" title="${esc(why)}">${text}</span>`;
+          }
+          if (p.state === 'none') {
+            return `<span class="sheet" title="${esc('Nothing on this unit\u2019s service history for the '
+              + p.label + ' programme (every ' + p.cycleDays + ' days)')}">`
+              + `${esc(p.label)}: none on record</span>`;
+          }
+          const cls = p.state === 'too-soon' ? 'sheet no'
+            : p.state === 'overdue' ? 'sheet warn' : 'sheet yes';
+          const d = p.last.daysAgo;
+          const when = p.dueInDays >= 0
+            ? `due in ${p.dueInDays}d`
+            : `OVERDUE by ${-p.dueInDays}d`;
+          const where = `${p.last.service || ''} on ${p.last.so || ''}`;
+          let why = `${p.label}: every ${p.cycleDays} days — ${where}`;
+          if (p.state === 'too-soon') {
+            why = p.basis === 'billing'
+              ? `This order bills ${p.label}, but the last one was only ${d} days ago `
+                + `on a ${p.cycleDays}-day cycle — ${where}`
+              : `This order names no inspection programme, and this unit's last `
+                + `${p.label} was only ${d} days ago — ${where}`;
+          }
+          return `<span class="${cls}" title="${esc(why)}">`
+            + `${esc(p.label)}: ${esc(p.last.date)} (${d}d ago) · ${esc(when)}</span>`;
+        }).join('');
       } else if (!li.last) {
         inspBadge = '<span class="sheet">Last inspection: none on record</span>';
       } else {
+        /* No programme named on the order and none in the unit's history, so
+         * there is no cadence to judge against — only a gap that no cycle could
+         * justify is called out. See inspections.dueState. */
         const d = li.last.daysAgo;
-        // Within 90 days a fresh inspection is usually not due, so it is worth
-        // the eye being drawn to it. The audit does not decide — it just shows.
-        const cls = d <= 90 ? 'sheet no' : 'sheet yes';
-        inspBadge = `<span class="${cls}" title="${esc(li.last.service || '')} on ${esc(li.last.so || '')}">`
+        const due = r.inspectionDue;
+        const cls = (due && due.tooSoon) ? 'sheet no' : 'sheet yes';
+        inspBadge = `<span class="${cls}" title="${esc((li.last.service || '') + ' on ' + (li.last.so || '')
+          + ' \u00b7 no inspection programme named, so no cycle to judge against')}">`
           + `Last inspection: ${esc(li.last.date)} (${d} day${d === 1 ? '' : 's'} ago`
           + `${li.last.type ? ', ' + esc(li.last.type) : ''})</span>`;
       }
