@@ -54,6 +54,21 @@ const DEFAULTS = {
    */
   inspectionCycleBitDays: 90,
   inspectionCycleAnnualDays: 365,
+  /*
+   * A customer the report marks on every order, beside the Sheet and Vorto
+   * boxes, so their work is obvious at a glance.
+   *
+   * `customerBadgeMatch` is a case-insensitive REGULAR EXPRESSION tested against
+   * the customer name on the order, so "ARTUR EXPRESS, LLC" and "Artur Express
+   * Inc" both count. It is a setting rather than a constant because how Fullbay
+   * spells the name is theirs to correct, not ours to guess — and because the
+   * same box will serve any other customer they want marked later.
+   *
+   * Blank turns the box off entirely. That is deliberate: no box at all is
+   * honest, while a box answering "No" to a question it never asked is not.
+   */
+  customerBadgeLabel: 'Artur Express',
+  customerBadgeMatch: '\\bartur\\b',
   /* An inspection is routinely done a little ahead of its date, so the last
    * share of the cycle counts as "due anyway" and is not flagged. 0.8 on a
    * 90-day cycle means anything 72 days or older is left alone. */
