@@ -49,12 +49,27 @@ const customerBadgeRe = (() => {
   }
 })();
 
-/** { label, match } for the marked customer, or null when none is configured. */
-function customerFlag(...names) {
+/*
+ * { label, match, where } for the marked customer, or null when none is set.
+ *
+ * THE NAME IS NOT ONLY IN THE CUSTOMER FIELD. These units are leased, so Fullbay
+ * bills "5F Leasing, LLC" and the end customer appears in the SERVICE name on
+ * the action item instead — "Artur Express - Service Call". Matching the
+ * customer field alone would have answered "No" on every order ever audited,
+ * which is the worst kind of wrong: a box that looks like it checked.
+ *
+ * So both are searched, and `where` records which one answered, so the report
+ * can say how it knows rather than just asserting it.
+ */
+function customerFlag(names, itemNotes) {
   if (!customerBadgeRe) return null;
+  const hit = (list) => (list || []).some((n) => customerBadgeRe.test(String(n || '')));
+  const onCustomer = hit(names);
+  const onService = hit(itemNotes);
   return {
     label: String(CONFIG.customerBadgeLabel || 'Customer'),
-    match: names.some((n) => customerBadgeRe.test(String(n || ''))),
+    match: onCustomer || onService,
+    where: onCustomer ? 'customer' : (onService ? 'service' : ''),
   };
 }
 // Which techs' orders this run is for (null = all). See techfilter.js.
@@ -872,7 +887,10 @@ async function runFull(page, context) {
         results.push({
           soNumber: so.soNumber, url: page.url(), repairOrderId: r.repairOrderId,
           customerName: so.customerName || r.customer, unitNumber: unitNum,
-          customerBadge: customerFlag(so.customerName, r.customer),
+          customerBadge: customerFlag(
+            [so.customerName, r.customer],
+            (so.actionItems || []).map((a) => a.originalNote),
+          ),
           customerUnitId: so.customerUnitId || '',
           serviceWriter: r.serviceWriter || '', technicians, poNumber: r.poNumber,
           sheetComplete, sheetStatus, notes, serviceCall, lastInspection: lastInsp,
@@ -2028,9 +2046,15 @@ async function runNotesProbe(page, context) {
  * rather than inferred from a box that isn't there. */
 function custBadgeHtml(flag) {
   if (!flag) return '';
-  return flag.match
-    ? `<span class="cust on">${esc(flag.label)}: Yes</span>`
-    : `<span class="cust">${esc(flag.label)}: No</span>`;
+  if (!flag.match) {
+    return `<span class="cust" title="${esc('Neither the customer on this order nor any service on it names '
+      + flag.label)}">${esc(flag.label)}: No</span>`;
+  }
+  const how = flag.where === 'customer'
+    ? 'The customer on this order is ' + flag.label
+    : 'A service on this order names ' + flag.label
+      + ' (the billing customer is someone else, as these units are leased)';
+  return `<span class="cust on" title="${esc(how)}">${esc(flag.label)}: Yes</span>`;
 }
 
 function esc(s) {
@@ -2411,7 +2435,7 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
           <span class="age">${esc(o.ageText || '')}</span>
           <span class="meta">${esc(o.customer || '')} ${o.unit ? '· Unit ' + esc(o.unit) : ''}
             ${o.assignedTech ? '· Tech: ' + esc(o.assignedTech) : ''}</span>
-          ${custBadgeHtml(customerFlag(o.customer))}
+          ${custBadgeHtml(customerFlag([o.customer], [o.complaint]))}
           <span class="sheet ${/done/i.test(o.partsStatus || '') ? 'yes' : 'warn'}">Parts: ${esc(o.partsStatus || 'not set')}</span>
           <span class="sheet warn">${esc(o.serviceStatus || '')}</span>
         </div>${items}</div>`;
@@ -3147,7 +3171,7 @@ function writeOpenHtml(openOrders, opts = {}) {
         <span class="age">${esc(o.ageText || '')}</span>
         <span class="meta">${esc(o.customer || '')} ${o.unit ? '· Unit ' + esc(o.unit) : ''}
           ${o.assignedTech ? '· Tech: ' + esc(o.assignedTech) : ''}</span>
-        ${custBadgeHtml(customerFlag(o.customer))}
+        ${custBadgeHtml(customerFlag([o.customer], [o.complaint]))}
         <span class="sheet ${/done/i.test(o.partsStatus || '') ? 'yes' : 'warn'}">Parts: ${esc(o.partsStatus || 'not set')}</span>
         <span class="sheet warn">${esc(o.serviceStatus || '')}</span>
       </div>${items}</div>`;
