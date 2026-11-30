@@ -1536,6 +1536,20 @@ function currentYearTabFilter(year) {
     && (yearRe.test(name || '') || /full\s*data/i.test(name || '') || workListRe.test(name || ''));
 }
 
+/*
+ * A shipped tracker can name its own tabs (settings.js, `tabs`), for a sheet whose
+ * unit lists don't fit the shared year / "Full Data" rule — one tab per market,
+ * say. Scoped to that sheet, so its tab names can never pull in a same-named tab
+ * from another tracker. Every other sheet keeps the shared rule.
+ */
+function tabFilterFor(url, fallback) {
+  const { SHIPPED_SHEETS, sheetId } = require('./settings');
+  const own = SHIPPED_SHEETS.find((s) => sheetId(s.url) === gsheets.idFromUrl(url));
+  if (!own || !own.tabs || !Array.isArray(own.tabs.allExcept)) return fallback;
+  const skip = new Set(own.tabs.allExcept.map((t) => String(t).trim().toLowerCase()));
+  return (name) => !skip.has(String(name || '').trim().toLowerCase()) && !/^\s*copy of\b/i.test(name || '');
+}
+
 // Live sheet URLs/IDs to read. Supports an array (CONFIG.sheets) for multiple
 // trackers, or the single CONFIG.sheetUrl as a fallback.
 function sheetUrls() {
@@ -1849,7 +1863,7 @@ async function loadSheetCompletionMap() {
        * dropped, and every unit in them then reported "not found" — 24 bogus
        * findings on a run where the sheet was perfectly correct. */
       const settled = await mapLimit(urls, 4, async (url) => {
-        try { return { ok: true, url, sheet: await gsheets.readSpreadsheet(url, filterFn) }; }
+        try { return { ok: true, url, sheet: await gsheets.readSpreadsheet(url, tabFilterFor(url, filterFn)) }; }
         catch (e) {
           // One unreadable spreadsheet (permissions, deleted, not a tracker)
           // must not sink the whole completion check.
