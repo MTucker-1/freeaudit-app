@@ -46,16 +46,26 @@ try {
   #
   # So: block on a missing REQUIRED package, and let a missing OPTIONAL one
   # through. The feature it powers reports itself off where it runs.
+  #
+  # WHERE the required list lives matters. v1.1.46 shipped this check with a
+  # missing path separator ("node_modulesexpress"), so every package looked
+  # missing and every update was refused - and an install stuck on that updater
+  # refuses the very update that fixes it. It only ever reads "dependencies", so
+  # package.json now keeps that key absent: the runtime packages sit in
+  # optionalDependencies (npm installs those just the same) and the ones the app
+  # cannot start without are named in "freeaudit.required", read here. Putting
+  # them back under "dependencies" would strand every v1.1.46 install again.
   $blockPath = Join-Path $Dir 'update-blocked.json'
   $needPkg = Join-Path $root.FullName 'package.json'
   if (Test-Path $needPkg) {
     $missing = @()
     $pkg = Get-Content $needPkg -Raw | ConvertFrom-Json
-    $deps = $pkg.dependencies
-    if ($deps) {
-      foreach ($name in $deps.PSObject.Properties.Name) {
-        if (-not (Test-Path (Join-Path $Dir ('node_modules' + $name)))) { $missing += $name }
-      }
+    $required = @()
+    if ($pkg.freeaudit -and $pkg.freeaudit.required) { $required += $pkg.freeaudit.required }
+    if ($pkg.dependencies) { $required += $pkg.dependencies.PSObject.Properties.Name }
+    $modules = Join-Path $Dir 'node_modules'
+    foreach ($name in ($required | Select-Object -Unique)) {
+      if (-not (Test-Path (Join-Path $modules $name))) { $missing += $name }
     }
     if ($missing.Count -gt 0) {
       $noBom = New-Object System.Text.UTF8Encoding $false

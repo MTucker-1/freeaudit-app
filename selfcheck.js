@@ -23,7 +23,15 @@ const problems = [];
 
 // 1) Every npm dependency loads from node_modules.
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-for (const dep of Object.keys(pkg.dependencies || {})) {
+// Required packages are named in "freeaudit.required" (package.json keeps no
+// "dependencies" key, so v1.1.46's broken updater lets updates through — see
+// installer/update.ps1). A bundle ships the optional ones too, so check all.
+const bundled = new Set([
+  ...((pkg.freeaudit && pkg.freeaudit.required) || []),
+  ...Object.keys(pkg.dependencies || {}),
+  ...Object.keys(pkg.optionalDependencies || {}),
+]);
+for (const dep of bundled) {
   try { require(dep); } catch (e) { problems.push(`npm package "${dep}" missing or broken: ${String(e.message).split('\n')[0]}`); }
 }
 

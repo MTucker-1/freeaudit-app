@@ -10,13 +10,19 @@
   "author": "",
   "license": "ISC",
   "type": "commonjs",
-  "dependencies": {
+  "optionalDependencies": {
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "playwright": "^1.60.0",
-    "qrcode": "^1.5.4"
-  },
-  "optionalDependencies": {
+    "qrcode": "^1.5.4",
     "tesseract.js": "^7.0.0"
+  },
+  "freeaudit": {
+    "required": [
+      "exceljs",
+      "express",
+      "playwright",
+      "qrcode"
+    ]
   }
 }
