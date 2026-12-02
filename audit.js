@@ -27,51 +27,27 @@ const { DATA_DIR, dataPath } = require('./paths');
 const CONFIG = require('./settings').readConfig();
 
 /*
- * THE MARKED CUSTOMER — Artur Express by default.
- *
- * Their work has to be recognisable at a glance, the same way the Sheet and
- * Vorto boxes are, so every order carries a box saying whether it is theirs.
- * Matched against the customer name on the order and the name on the
- * Ready-to-Invoice row, since the two are not always written the same way.
- *
- * A blank or invalid pattern means NO BOX AT ALL rather than a box that quietly
- * answers "No" to a question it never asked. An absent answer must look absent.
+ * WHICH CUSTOMERS' POs MUST BE AN MT. 5F's POs are Vorto MTs; every other
+ * customer (Artur Express, Amazon, Advantage Trailer, Flex Fleet...) uses its own
+ * PO numbers, so Check E only holds 5F orders to the MT format. See settings.js.
  */
-const customerBadgeRe = (() => {
-  const src = String(CONFIG.customerBadgeMatch || '').trim();
-  if (!src) return null;
+const mtPoCustomerRe = (() => {
+  const src = String(CONFIG.mtPoCustomerMatch || '\\b5\\s*F\\b').trim();
   try {
     return new RegExp(src, 'i');
   } catch (e) {
-    console.error('[config] customerBadgeMatch is not a valid regular expression ('
-      + e.message + ') — the customer box is off until it is fixed.');
-    return null;
+    console.error('[config] mtPoCustomerMatch is not a valid regular expression ('
+      + e.message + ') — using the default (5F).');
+    return /\b5\s*F\b/i;
   }
 })();
-
-/*
- * { label, match, where } for the marked customer, or null when none is set.
- *
- * THE NAME IS NOT ONLY IN THE CUSTOMER FIELD. These units are leased, so Fullbay
- * bills "5F Leasing, LLC" and the end customer appears in the SERVICE name on
- * the action item instead — "Artur Express - Service Call". Matching the
- * customer field alone would have answered "No" on every order ever audited,
- * which is the worst kind of wrong: a box that looks like it checked.
- *
- * So both are searched, and `where` records which one answered, so the report
- * can say how it knows rather than just asserting it.
- */
-function customerFlag(names, itemNotes) {
-  if (!customerBadgeRe) return null;
-  const hit = (list) => (list || []).some((n) => customerBadgeRe.test(String(n || '')));
-  const onCustomer = hit(names);
-  const onService = hit(itemNotes);
-  return {
-    label: String(CONFIG.customerBadgeLabel || 'Customer'),
-    match: onCustomer || onService,
-    where: onCustomer ? 'customer' : (onService ? 'service' : ''),
-  };
+/* True when the order's PO must be an MT. A blank customer (the read failed)
+ * counts as 5F, so a missed read never waves a bad PO through. */
+function needsMtPo(...names) {
+  const known = names.map((n) => String(n || '').trim()).filter(Boolean);
+  return !known.length || known.some((n) => mtPoCustomerRe.test(n));
 }
+
 // Which techs' orders this run is for (null = all). See techfilter.js.
 const TECHS = techfilter.scope(CONFIG);
 
@@ -794,7 +770,10 @@ async function runFull(page, context) {
           });
         }
 
-        const findings = runAudit(so, { inspectionSoPhotoMin: CONFIG.inspectionSoPhotoMin });
+        const findings = runAudit(so, {
+          inspectionSoPhotoMin: CONFIG.inspectionSoPhotoMin,
+          mtPo: needsMtPo(so.customerName, r.customer),
+        });
         const technicians = [...new Set(so.actionItems.map((a) => a.technician).filter(Boolean))];
 
         // Service-call identifier: real "Service Call (In/Out Hours)", NOT "Drive to unit (Service Call)".
@@ -887,10 +866,6 @@ async function runFull(page, context) {
         results.push({
           soNumber: so.soNumber, url: page.url(), repairOrderId: r.repairOrderId,
           customerName: so.customerName || r.customer, unitNumber: unitNum,
-          customerBadge: customerFlag(
-            [so.customerName, r.customer],
-            (so.actionItems || []).map((a) => a.originalNote),
-          ),
           customerUnitId: so.customerUnitId || '',
           serviceWriter: r.serviceWriter || '', technicians, poNumber: r.poNumber,
           sheetComplete, sheetStatus, notes, serviceCall, lastInspection: lastInsp,
@@ -2055,20 +2030,12 @@ async function runNotesProbe(page, context) {
 /* ----------------------------------------------------------------------------
  * Output writers.
  * -------------------------------------------------------------------------- */
-/* The marked-customer box, as HTML. Empty when no customer is being marked —
- * see customerFlag. Shown either way otherwise, so the answer is definite
- * rather than inferred from a box that isn't there. */
-function custBadgeHtml(flag) {
-  if (!flag) return '';
-  if (!flag.match) {
-    return `<span class="cust" title="${esc('Neither the customer on this order nor any service on it names '
-      + flag.label)}">${esc(flag.label)}: No</span>`;
-  }
-  const how = flag.where === 'customer'
-    ? 'The customer on this order is ' + flag.label
-    : 'A service on this order names ' + flag.label
-      + ' (the billing customer is someone else, as these units are leased)';
-  return `<span class="cust on" title="${esc(how)}">${esc(flag.label)}: Yes</span>`;
+/* The customer box: who the order is for, as Fullbay names the customer on the
+ * SO ("5F Leasing, LLC", "Amazon"...). A blank read says so rather than vanishing. */
+function custBadgeHtml(name) {
+  const n = String(name || '').trim();
+  if (!n) return '<span class="cust unknown" title="The customer could not be read from this order">Customer: unknown</span>';
+  return `<span class="cust" title="Customer on this order">${esc(n)}</span>`;
 }
 
 function esc(s) {
@@ -2081,7 +2048,7 @@ function csvCell(s) {
 }
 
 function writeCsv(results) {
-  const lines = ['SO,Technician,ServiceWriter,Unit,CompleteInSheet,SheetStatus,MarkedCustomer,LastInspection,DaysSinceInspection,Check,Severity,Title,Detail,URL'];
+  const lines = ['SO,Technician,ServiceWriter,Customer,Unit,CompleteInSheet,SheetStatus,LastInspection,DaysSinceInspection,Check,Severity,Title,Detail,URL'];
   results.forEach((r) => {
     const allTechs = (r.technicians || []).join('; ');
     const inSheet = r.sheetComplete === undefined ? '' : (r.sheetComplete ? 'Yes' : 'No');
@@ -2092,11 +2059,8 @@ function writeCsv(results) {
     const li = r.lastInspection;
     const liDate = !li ? '' : (!li.known ? 'unknown' : (li.last ? li.last.date : 'none on record'));
     const liDays = (li && li.known && li.last) ? String(li.last.daysAgo) : '';
-    /* The marked customer (Artur Express). Blank when no customer is configured
-     * to be marked, so the column never reads "No" without having checked. */
-    const marked = r.customerBadge ? (r.customerBadge.match ? r.customerBadge.label : 'No') : '';
     const base = (extra) => [csvCell(r.soNumber), csvCell(extra.tech), csvCell(r.serviceWriter),
-      csvCell(r.unitNumber), csvCell(inSheet), csvCell(sStatus), csvCell(marked),
+      csvCell(r.customerName), csvCell(r.unitNumber), csvCell(inSheet), csvCell(sStatus),
       csvCell(liDate), csvCell(liDays),
       extra.check, extra.sev,
       csvCell(extra.title), csvCell(extra.detail), csvCell(r.url)].join(',');
@@ -2155,9 +2119,6 @@ function writeJson(results, dupInfo = {}, allPhotos = []) {
       soNumber: r.soNumber,
       url: r.url,
       customerName: r.customerName || null,
-      // Whether this order is for the marked customer (Artur Express by
-      // default): { label, match }. null when no customer is being marked.
-      customerBadge: r.customerBadge || null,
       unitNumber: r.unitNumber || null,
       serviceWriter: r.serviceWriter || null,
       technicians: r.technicians || [],
@@ -2415,9 +2376,9 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
     }
     return `<div class="so ${sev}" id="${anchorFor(r)}">
       <div class="so-head"><strong>${esc(r.soNumber)}</strong>${scBadge}
-        <span class="meta">${esc(r.customerName || '')} ${r.unitNumber ? '· Unit ' + esc(r.unitNumber) : ''}
+        <span class="meta">${r.unitNumber ? 'Unit ' + esc(r.unitNumber) : ''}
           ${techList ? '· Tech: ' + esc(techList) : ''}${mtLabel(r)}</span>
-        ${custBadgeHtml(r.customerBadge)}${sheetBadge}${vortoBadge}${inspBadge}
+        ${custBadgeHtml(r.customerName)}${sheetBadge}${vortoBadge}${inspBadge}
         <a href="${esc(r.url)}" target="_blank">open</a></div>
       ${findingHtml}${notesHtml(r)}${galleryHtml(r)}</div>`;
   }).join('');
@@ -2447,9 +2408,9 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
     return `<div class="so ${worst}">
         <div class="so-head"><strong>${esc(o.soNumber)}</strong>
           <span class="age">${esc(o.ageText || '')}</span>
-          <span class="meta">${esc(o.customer || '')} ${o.unit ? '· Unit ' + esc(o.unit) : ''}
+          <span class="meta">${o.unit ? 'Unit ' + esc(o.unit) : ''}
             ${o.assignedTech ? '· Tech: ' + esc(o.assignedTech) : ''}</span>
-          ${custBadgeHtml(customerFlag([o.customer], [o.complaint]))}
+          ${custBadgeHtml(o.customer)}
           <span class="sheet ${/done/i.test(o.partsStatus || '') ? 'yes' : 'warn'}">Parts: ${esc(o.partsStatus || 'not set')}</span>
           <span class="sheet warn">${esc(o.serviceStatus || '')}</span>
         </div>${items}</div>`;
@@ -2500,10 +2461,10 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
   .sheet{font-size:11px;font-weight:700;border-radius:20px;padding:4px 11px;white-space:nowrap}
   .sheet.yes{background:#dcfce7;color:#15803d}.sheet.no{background:#fee2e2;color:#b91c1c}
   .sheet.warn{background:#fef3c7;color:#a16207}
-  /* The marked customer. Not green/red: whose order it is, is a fact rather
-     than a pass or a fail, so "Yes" is simply loud and "No" is quiet. */
-  .cust{font-size:11px;font-weight:700;border-radius:20px;padding:4px 11px;white-space:nowrap;background:#f1f5f9;color:#64748b}
-  .cust.on{background:#7c3aed;color:#fff}
+  /* The customer box. Not green/red: whose order it is, is a fact rather than
+     a pass or a fail. */
+  .cust{font-size:11px;font-weight:700;border-radius:20px;padding:4px 11px;white-space:nowrap;background:#ede9fe;color:#5b21b6}
+  .cust.unknown{background:#f1f5f9;color:#64748b}
   .oh{font-size:19px;font-weight:800;color:#0b2341;margin:34px 0 4px;display:flex;align-items:center;gap:10px}
   .oh span{font-size:15px;color:#a16207;background:#fef3c7;border-radius:20px;padding:3px 12px}
   .osub{font-size:12.5px;color:#7b8aa3;margin:0 0 14px}
@@ -3183,9 +3144,9 @@ function writeOpenHtml(openOrders, opts = {}) {
     return `<div class="so ${worst}">
       <div class="so-head"><strong>${esc(o.soNumber)}</strong>
         <span class="age">${esc(o.ageText || '')}</span>
-        <span class="meta">${esc(o.customer || '')} ${o.unit ? '· Unit ' + esc(o.unit) : ''}
+        <span class="meta">${o.unit ? 'Unit ' + esc(o.unit) : ''}
           ${o.assignedTech ? '· Tech: ' + esc(o.assignedTech) : ''}</span>
-        ${custBadgeHtml(customerFlag([o.customer], [o.complaint]))}
+        ${custBadgeHtml(o.customer)}
         <span class="sheet ${/done/i.test(o.partsStatus || '') ? 'yes' : 'warn'}">Parts: ${esc(o.partsStatus || 'not set')}</span>
         <span class="sheet warn">${esc(o.serviceStatus || '')}</span>
       </div>${items}</div>`;
@@ -3211,8 +3172,8 @@ function writeOpenHtml(openOrders, opts = {}) {
   .age{font-size:11px;font-weight:700;background:#eef3fa;color:#15356b;border-radius:20px;padding:4px 11px;white-space:nowrap}
   .sheet{font-size:11px;font-weight:700;border-radius:20px;padding:4px 11px;white-space:nowrap}
   .sheet.yes{background:#dcfce7;color:#15803d}.sheet.warn{background:#fef3c7;color:#a16207}
-  .cust{font-size:11px;font-weight:700;border-radius:20px;padding:4px 11px;white-space:nowrap;background:#f1f5f9;color:#64748b}
-  .cust.on{background:#7c3aed;color:#fff}
+  .cust{font-size:11px;font-weight:700;border-radius:20px;padding:4px 11px;white-space:nowrap;background:#ede9fe;color:#5b21b6}
+  .cust.unknown{background:#f1f5f9;color:#64748b}
   .f{border-radius:9px;padding:9px 12px;margin-bottom:7px;font-size:13px;background:#f7f9fc}
   .f.blocker{background:#fef2f2}.f.warning{background:#fffbeb}.f.ok{background:#f0fdf4;color:#15803d}
   .tag{font-size:10.5px;font-weight:800;letter-spacing:.04em;color:#64748b;margin-right:7px}

@@ -263,15 +263,18 @@ function runAudit(so, opts = {}) {
   // --- Check E (whole-order): PO number must be exactly "MT-" + 8 letters/numbers ---
   // Catches missing POs and irregularities like a leading colon (": MT-..."),
   // extra spaces, wrong length, or stray characters.
+  // The MT format is 5F's (opts.mtPo, decided from the customer by the caller).
+  // Other customers use their own PO numbers, so only a MISSING PO is flagged.
   const PO_RE = /^MT-[A-Za-z0-9]{8}$/;
+  const mtPo = opts.mtPo !== false;
   const po = (so.poNumber || '').trim();
   if (!po) {
     findings.push({
       check: 'E', severity: 'blocker',
       title: 'No PO attached',
-      detail: 'No PO number on the service order. Expected MT- followed by 8 letters/numbers.',
+      detail: 'No PO number on the service order.' + (mtPo ? ' Expected MT- followed by 8 letters/numbers.' : ''),
     });
-  } else if (!PO_RE.test(po)) {
+  } else if (mtPo && !PO_RE.test(po)) {
     findings.push({
       check: 'E', severity: 'blocker',
       title: 'Irregular PO number',
