@@ -169,7 +169,7 @@ app.post('/api/register', (req, res) => {
 
 app.post('/api/login', (req, res) => {
   const { email, password } = req.body || {};
-  const user = readUsers().find((u) => u.email.toLowerCase() === (email || '').toLowerCase());
+  const user = readUsers().find((u) => u.email.trim().toLowerCase() === String(email || '').trim().toLowerCase());
   // Accounts live on the machine that created them (users.json never leaves the PC),
   // so a fresh install genuinely has never heard of this person. Saying "wrong
   // password" sends them hunting for a typo; say it plainly and let the UI offer to
@@ -181,7 +181,11 @@ app.post('/api/login', (req, res) => {
     });
   }
   if (hashPw(password || '', user.salt) !== user.hash) {
-    return res.status(401).json({ error: 'Wrong email or password.' });
+    // Logged with the folder, because two FreeAudit copies on one PC (the old
+    // installer's and C:FreeAudit) each keep their own users.json, and whichever
+    // engine holds the port answers - a password set in one is "wrong" in the other.
+    console.error('[login] wrong password for ' + user.email + ' (accounts file: ' + USERS_PATH + ')');
+    return res.status(401).json({ wrongPassword: true, error: 'Wrong password for ' + user.email + '.' });
   }
   startSession(res, user);
   noteToRoster('signed in', user);

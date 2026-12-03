@@ -871,6 +871,7 @@
   function showErr(m){ const e=$('authErr'); e.textContent=m; e.classList.remove('info'); e.classList.add('show'); }
   /* Not a failure, just directions — same strip, calmer colour. */
   function showNote(m){ const e=$('authErr'); e.textContent=m; e.classList.add('info','show'); }
+  function showErrExtra(node){ $('authErr').appendChild(node); }
   function clearErr(){ $('authErr').classList.remove('show','info'); }
   $('tabLogin').onclick = () => { $('tabLogin').classList.add('active'); $('tabReg').classList.remove('active'); $('loginForm').classList.remove('hidden'); $('regForm').classList.add('hidden'); clearErr(); };
   $('tabReg').onclick   = () => { $('tabReg').classList.add('active'); $('tabLogin').classList.remove('active'); $('regForm').classList.remove('hidden'); $('loginForm').classList.add('hidden'); clearErr(); };
@@ -917,6 +918,22 @@
       $('rg_email').value = $('li_email').value;
       $('rg_name').focus();
       return showNote('First time on this PC. Enter the same email and password you always use, plus the signup code, and it stays your same login.');
+    }
+    // A wrong password used to be a dead end: there is no reset email, and the way
+    // out (setting the account up again with the signup code) was never mentioned.
+    if (d.wrongPassword) {
+      showErr(d.error || 'Wrong email or password.');
+      const a = document.createElement('a');
+      a.href = '#'; a.textContent = ' Reset my password on this PC';
+      a.style.cssText = 'font-weight:700;margin-left:4px';
+      a.onclick = (ev) => {
+        ev.preventDefault(); clearErr();
+        $('tabReg').click();
+        $('rg_email').value = email;
+        $('rg_name').focus();
+        showNote('Enter your name, the same email, a new password (twice) and the signup code. Your account, settings and logins on this PC are kept.');
+      };
+      return showErrExtra(a);
     }
     showErr(d.error || 'Sign in failed.');
   }); };
