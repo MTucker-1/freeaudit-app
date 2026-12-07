@@ -780,7 +780,7 @@ async function runFull(page, context) {
         const serviceCall = so.actionItems.some((a) => isServiceCall(a.originalNote));
         // The Google-sheet tracker is for INSPECTION completion only, so Check G applies
         // ONLY to inspection orders (BIT, DOT/PM, PM Only). Service calls and pure repairs
-        // aren't on the tracker and must NOT be flagged. (Vorto Check H still applies to all.)
+        // aren't on the tracker and must NOT be flagged. (Vorto Check H applies to every 5F order.)
         const hasInspection = so.actionItems.some((a) => classify(a.originalNote).isInspection);
         /* The inspection wording on THIS order, which is what says whether the
          * unit is on California's 90-day BIT cycle or an annual DOT/FHWA one. */
@@ -1072,16 +1072,27 @@ async function runFull(page, context) {
   // LIVE read: drives the real portal each run (no cached copy to go stale).
   // One batched browser session checks every MT. If the Vorto sign-in has
   // expired we log it loudly and mark nothing, rather than guess.
+  //
+  // Vorto tickets are 5F's (their MTs come from Vorto), so only 5F orders — and
+  // orders whose customer could not be read — are checked; see needsMtPo. Every
+  // one of them gets a Vorto answer on the report, including "not checked" with
+  // the reason, so a 5F order never silently goes without one.
   if (CONFIG.checkVortoResolved !== false) {
     const unitOf = (r) => (r.unitNumber || '').trim();
     const mtOf = (r) => (r.poNumber || '').trim();
-    // Check any order that has a unit number or a valid-looking MT (PO).
-    const checkable = results.filter((r) => unitOf(r) || /^MT-[A-Za-z0-9]{6,}$/i.test(mtOf(r)));
+    const fiveF = results.filter((r) => !r.error && needsMtPo(r.customerName));
+    // Check any 5F order that has a unit number or a valid-looking MT (PO).
+    const checkable = fiveF.filter((r) => unitOf(r) || /^MT-[A-Za-z0-9]{6,}$/i.test(mtOf(r)));
+    fiveF.filter((r) => !checkable.includes(r)).forEach((r) => {
+      r.vorto = { where: 'unchecked', why: 'no unit number or MT on the order' };
+    });
     if (checkable.length) {
-      log(`Vorto portal: checking ${checkable.length} order(s) live (by unit / MT)…`);
+      log(`Vorto portal: checking ${checkable.length} 5F order(s) live (by unit / MT)…`);
       const v = await vorto.lookupOrders(checkable.map((r) => ({ unit: unitOf(r), mt: mtOf(r) })));
       if (!v.available) {
         log(`Vorto portal: COULD NOT CHECK — ${v.authNeeded ? 'not signed in (use "Sign in to Vorto")' : v.error}. No orders were marked unresolved.`);
+        const why = v.authNeeded ? 'not signed in to Vorto' : 'the Vorto portal could not be read';
+        checkable.forEach((r) => { r.vorto = { where: 'unchecked', why }; r.vortoResolved = null; });
       } else {
         let flagged = 0;
         for (const r of checkable) {
@@ -2279,7 +2290,9 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
     // portal at all" is a different problem from "there but still open".
     let vortoBadge = '';
     if (r.vorto) {
-      if (r.vorto.resolved) {
+      if (r.vorto.where === 'unchecked') {
+        vortoBadge = `<span class="sheet warn" title="${esc(r.vorto.why || '')}">Vorto: not checked</span>`;
+      } else if (r.vorto.resolved) {
         vortoBadge = '<span class="sheet yes">Vorto: Yes</span>';
       } else if (r.vorto.where === 'missing') {
         vortoBadge = '<span class="sheet warn">Vorto: Not found</span>';
