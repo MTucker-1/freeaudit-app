@@ -2071,7 +2071,7 @@ function writeCsv(results) {
   const lines = ['SO,Technician,ServiceWriter,Customer,Unit,CompleteInSheet,SheetStatus,LastInspection,DaysSinceInspection,Check,Severity,Title,Detail,URL'];
   results.forEach((r) => {
     const allTechs = (r.technicians || []).join('; ');
-    const inSheet = r.sheetComplete === undefined ? '' : (r.sheetComplete ? 'Yes' : 'No');
+    const inSheet = r.sheetComplete === undefined ? '' : (r.sheetComplete ? 'Complete' : 'Not Complete');
     const sStatus = r.sheetStatus || '';
     /* Blank only when the lookup did not run (no inspection on the order).
      * "unknown" is written out when it ran and could not answer, so the column
@@ -2291,9 +2291,12 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
     const techList = (r.technicians || []).join(', ');
     let sheetBadge = '';
     if (r.sheetComplete !== undefined) {
+      /* Two answers only, as the office reads it: Complete or Not Complete. What
+       * the tracker actually said (Queued, Pending, not found...) is on hover. */
+      const said = 'Tracker says: ' + (r.sheetStatus || 'not found');
       sheetBadge = r.sheetComplete
-        ? '<span class="sheet yes">Sheet: Yes</span>'
-        : `<span class="sheet no">Sheet: No${r.sheetStatus && r.sheetStatus !== 'Not found' ? ' (' + esc(r.sheetStatus) + ')' : ' (not found)'}</span>`;
+        ? `<span class="sheet yes" title="${esc(said)}">Sheet (Complete)</span>`
+        : `<span class="sheet no" title="${esc(said)}">Sheet (Not Complete)</span>`;
     }
     // Vorto badge, mirroring the Sheet badge. Three states, because "not in the
     // portal at all" is a different problem from "there but still open".
