@@ -1581,10 +1581,19 @@ function extractTabCompletion(rows) {
       if (STATUS_VOCAB.test(sval(r, c))) statusScore[c]++;
     }
   }
+  /* A header naming the column wins — but only a column that actually holds
+   * inspection statuses. "XTRA Customer Reported Cargo Status" on the 2026
+   * Mechanicsburg/Baltimore/Barrington tracker says STATUS yet holds
+   * loaded/empty, while the real Complete/Queued/Pending sits in column A with
+   * no header at all; the header bonus picked the cargo column and every unit
+   * read "empty". So cargo/load columns never get the bonus, and a headed
+   * column with no status words loses to one full of them. */
+  const vocabBest = Math.max(0, ...statusScore);
   for (let c = 0; c < maxC; c++) {
     const h = headerOf(c);
-    if (/STATUS/.test(h) && !/LOAD/.test(h)) statusScore[c] += 100000; // an explicit Status column wins
-    else if (/PERFORMED/.test(h)) statusScore[c] += 50000;             // else a "DOT/PM PERFORMED Y/N" column
+    const holdsStatuses = statusScore[c] > 0 || vocabBest === 0;
+    if (/STATUS/.test(h) && !/LOAD|CARGO/.test(h) && holdsStatuses) statusScore[c] += 100000; // an explicit Status column wins
+    else if (/PERFORMED/.test(h) && holdsStatuses) statusScore[c] += 50000;                  // else a "DOT/PM PERFORMED Y/N" column
   }
   let statusCol = -1; let sbest = 0;
   for (let c = 0; c < maxC; c++) if (c !== unitCol && statusScore[c] > sbest) { sbest = statusScore[c]; statusCol = c; }
