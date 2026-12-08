@@ -1088,10 +1088,25 @@ async function runFull(page, context) {
     });
     if (checkable.length) {
       log(`Vorto portal: checking ${checkable.length} 5F order(s) live (by unit / MT)…`);
-      const v = await vorto.lookupOrders(checkable.map((r) => ({ unit: unitOf(r), mt: mtOf(r) })));
+      /* One failed read used to cost every 5F order its answer for the whole run
+       * (a scheduled run at night came back "not checked" on all 44 while the
+       * portal read fine minutes later). A portal hiccup is usually brief, so
+       * try twice more before giving up. A sign-in problem is not retried —
+       * waiting does not fix it. */
+      const items = checkable.map((r) => ({ unit: unitOf(r), mt: mtOf(r) }));
+      const attempt = async () => {
+        try { return await vorto.lookupOrders(items); } catch (e) { return { available: false, error: e.message }; }
+      };
+      let v = await attempt();
+      for (let i = 1; i <= 2 && !v.available && !v.authNeeded; i++) {
+        log(`Vorto portal: read failed (${v.error}) — retrying in 20 s (${i} of 2)…`);
+        await sleep(20000);
+        v = await attempt();
+      }
       if (!v.available) {
         log(`Vorto portal: COULD NOT CHECK — ${v.authNeeded ? 'not signed in (use "Sign in to Vorto")' : v.error}. No orders were marked unresolved.`);
-        const why = v.authNeeded ? 'not signed in to Vorto' : 'the Vorto portal could not be read';
+        const why = v.authNeeded ? 'not signed in to Vorto'
+          : 'the Vorto portal could not be read (' + String(v.error || 'unknown error').split('\n')[0].slice(0, 200) + ')';
         checkable.forEach((r) => { r.vorto = { where: 'unchecked', why }; r.vortoResolved = null; });
       } else {
         let flagged = 0;
@@ -2298,18 +2313,23 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
         ? `<span class="sheet yes" title="${esc(said)}">Sheet (Complete)</span>`
         : `<span class="sheet no" title="${esc(said)}">Sheet (Not Complete)</span>`;
     }
-    // Vorto badge, mirroring the Sheet badge. Three states, because "not in the
-    // portal at all" is a different problem from "there but still open".
+    // Vorto box, worded like the Sheet box: Complete when this order's MT is
+    // resolved in the portal, Not Complete when it is open or not there at all
+    // (the detail is on hover). Not Checked is kept apart: the portal could not
+    // be read, which says nothing either way about the MT.
     let vortoBadge = '';
     if (r.vorto) {
-      if (r.vorto.where === 'unchecked') {
-        vortoBadge = `<span class="sheet warn" title="${esc(r.vorto.why || '')}">Vorto: not checked</span>`;
-      } else if (r.vorto.resolved) {
-        vortoBadge = '<span class="sheet yes">Vorto: Yes</span>';
-      } else if (r.vorto.where === 'missing') {
-        vortoBadge = '<span class="sheet warn">Vorto: Not found</span>';
+      const v = r.vorto;
+      if (v.where === 'unchecked') {
+        vortoBadge = `<span class="sheet warn" title="${esc('Not checked: ' + (v.why || ''))}">Vorto (Not Checked)</span>`;
+      } else if (v.resolved) {
+        const how = 'Resolved in Vorto' + (v.portalMt ? ': ' + v.portalMt : '')
+          + (v.matchedBy === 'unit' ? ' (matched by unit — the PO on the order is not an MT)' : '');
+        vortoBadge = `<span class="sheet yes" title="${esc(how)}">Vorto (Complete)</span>`;
       } else {
-        vortoBadge = `<span class="sheet no">Vorto: No${r.vorto.status ? ' (' + esc(r.vorto.status) + ')' : ''}</span>`;
+        const how = v.where === 'missing' ? 'This MT is not in Vorto (searched Resolved and Open)'
+          : 'Still ' + (v.status || 'open') + ' in Vorto' + (v.portalMt ? ': ' + v.portalMt : '');
+        vortoBadge = `<span class="sheet no" title="${esc(how)}">Vorto (Not Complete)</span>`;
       }
     }
     const scBadge = r.serviceCall ? '<span class="sc-badge">🛎 Service Call</span>' : '';
