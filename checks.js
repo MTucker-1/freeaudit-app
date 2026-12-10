@@ -73,6 +73,8 @@ const LABOUR_ONLY_REPAIRS = [
   /\breseat(ed)?\b|\bre-?secure(d)?\b|\bre-?wir(e|ed|ing)\b/i,
   /\blubricat(e|ed|ion)\b|\bgreas(e|ed|ing)\b/i,
   /\bclean(ed|ing)?\b/i,
+  // "5F - TIRE RESET": a tyre is re-seated/reset on the rim, nothing consumed.
+  /\btires?\s*re-?set(ting)?\b/i,
 ];
 
 // ...unless the same note also says a part went in. "Bent bracket - replaced"
