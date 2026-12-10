@@ -85,7 +85,10 @@ async function fetchView(ctx, template, token, view) {
     .replace(/hideDeferrable=\w+/i, 'hideDeferrable=false');
   if (!/viewType=/i.test(url)) url += '&viewType=' + view;
   if (!/perPage=/i.test(url)) url += '&perPage=10000';
-  const resp = await ctx.request.get(url, { headers: { authorization: token } });
+  /* One request returns every ticket in the view (~6,000), and Playwright's
+   * default 30 s limit is close to what it takes on a normal day: an audit ran
+   * when Vorto was slower and every 5F order came back "not checked". */
+  const resp = await ctx.request.get(url, { headers: { authorization: token }, timeout: 180000 });
   if (!resp.ok()) throw new Error('tickets API returned ' + resp.status());
   const j = await resp.json();
   return j.tickets || [];
@@ -143,7 +146,7 @@ async function lookupOrders(items) {
     if (TICKETS_RE.test(req.url())) { const a = req.headers()['authorization']; if (a) token = a; if (!template) template = req.url(); }
   });
   try {
-    await page.goto(URL, { waitUntil: 'domcontentloaded' });
+    await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 90000 });
     // Wait for the page to fire its tickets request (means we're signed in).
     for (let i = 0; i < 40 && !token; i++) await sleep(500);
     // Not signed in? Try saved credentials, then wait again.
