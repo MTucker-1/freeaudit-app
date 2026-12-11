@@ -442,6 +442,10 @@ function programStatus(lastInsp, orderText, cfg, trackerEntry) {
   return PROGRAMS.map((p) => {
     const last = by[p.key] || null;
     const billing = bills(p);
+    /* BIT is California's 90-day programme, and its box is only wanted on an
+     * order that actually has a BIT action item. A DOT/PM order on a unit that
+     * happens to have BIT history gets no BIT box. */
+    if (p.key === 'bit' && !billing) return null;
     if (p.key === 'annual' && ta) return annualFromExpiry(p, ta, billing, cfg);
     if (!last && !billing && !(p.key === 'annual' && onBit)) return null;
     const base = { key: p.key, label: p.label, billing, last };

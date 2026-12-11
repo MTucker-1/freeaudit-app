@@ -132,6 +132,7 @@ const SHIPPED_SHEETS = [
   // tab but the Summary is a unit list, and a market added later is a new tab.
   { name: 'South Central Region DOT Update', url: 'https://docs.google.com/spreadsheets/d/1Pj6QQQcjXTd8B7lxkHRp9Pvrs9fMxLj7nJrQtf_IcTw/edit',
     tabs: { allExcept: ['Summary'] } },
+  { name: 'Atlanta 2026 PMs', url: 'https://docs.google.com/spreadsheets/d/19CG55OfgU6G7hcEIbL3q62BO0RhCNUVXMKJpC5B9NOo/edit' },
 ];
 const SHIPPED_URLS = SHIPPED_SHEETS.map((s) => s.url);
 
