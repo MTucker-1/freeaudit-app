@@ -26,6 +26,15 @@ const norm = (s) => String(s == null ? '' : s).replace(/[​-‍﻿­]/g, '')
 const key = (s) => norm(s).toLowerCase();
 /** A real person, not Fullbay's placeholder for nobody. */
 const isPerson = (s) => { const k = key(s); return !!k && !/^\[?\s*(unassigned|none|n\/a)\s*\]?$/.test(k); };
+/*
+ * People no longer at the shop. Fullbay keeps their names on old orders, so
+ * without this they would reappear in the picker after every run. Listed here
+ * (not in each PC's techs.json) so it reaches every copy with the next update.
+ */
+const REMOVED_TECHS = ['Terrance Rodgers', 'Daniel Lopez'];
+const REMOVED_KEYS = new Set(REMOVED_TECHS.map(key));
+/** Someone who belongs in the picker: a real person still at the shop. */
+const isListed = (s) => isPerson(s) && !REMOVED_KEYS.has(key(s));
 
 /** null = every order; else { names, keys:Set }. */
 function scope(cfg) {
@@ -58,8 +67,8 @@ function readSeen() {
 function remember(names) {
   try {
     const cur = readSeen();
-    const byKey = new Map((cur.names || []).map((n) => [key(n), norm(n)]));
-    (names || []).filter(isPerson).forEach((n) => { if (!byKey.has(key(n))) byKey.set(key(n), norm(n)); });
+    const byKey = new Map((cur.names || []).filter(isListed).map((n) => [key(n), norm(n)]));
+    (names || []).filter(isListed).forEach((n) => { if (!byKey.has(key(n))) byKey.set(key(n), norm(n)); });
     const out = [...byKey.values()].sort((a, b) => a.localeCompare(b));
     fs.writeFileSync(FILE(), JSON.stringify({ names: out, updatedAt: new Date().toISOString() }, null, 2), 'utf8');
     return out;
@@ -76,7 +85,7 @@ function known() {
   fromFile('audit-results.json', (d) => (d.orders || []).flatMap((o) => [o.serviceWriter, ...(o.technicians || [])]));
   fromFile('open-sos.json', (d) => (d.orders || []).flatMap((o) => [o.serviceWriter, o.leadTech, o.assignedTech]));
   const byKey = new Map();
-  names.filter(isPerson).forEach((n) => { if (!byKey.has(key(n))) byKey.set(key(n), norm(n)); });
+  names.filter(isListed).forEach((n) => { if (!byKey.has(key(n))) byKey.set(key(n), norm(n)); });
   return { names: [...byKey.values()].sort((a, b) => a.localeCompare(b)), updatedAt: readSeen().updatedAt };
 }
 
