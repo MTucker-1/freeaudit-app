@@ -40,7 +40,7 @@ const isListed = (s) => isPerson(s) && !REMOVED_KEYS.has(key(s));
 function scope(cfg) {
   const tf = cfg && cfg.techFilter;
   if (!tf || tf.all !== false) return null;
-  const names = [...new Set((tf.names || []).map(norm).filter(isPerson))];
+  const names = [...new Set((tf.names || []).map(norm).filter(isListed))];
   return { names, keys: new Set(names.map(key)) };
 }
 
@@ -92,9 +92,9 @@ function known() {
 /** Validate what the picker sends. Returns { ok, value?, error? }. */
 function normalise(input) {
   if (!input || input.all !== false) return { ok: true, value: { all: true, names: [] } };
-  const names = [...new Set((input.names || []).map(norm).filter(isPerson))];
+  const names = [...new Set((input.names || []).map(norm).filter(isListed))];
   if (!names.length) return { ok: false, error: 'Pick at least one tech, or Select all.' };
   return { ok: true, value: { all: false, names } };
 }
 
-module.exports = { scope, matches, label, remember, known, normalise, isPerson };
+module.exports = { scope, matches, label, remember, known, normalise, isPerson, isListed };

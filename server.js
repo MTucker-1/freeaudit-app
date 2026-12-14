@@ -454,7 +454,7 @@ app.post('/api/fix-addresses', requireAuth, (req, res) => startChild(['audit.js'
 app.get('/api/techs', requireAuth, (req, res) => {
   const tf = readConfig().techFilter || { all: true };
   const known = techfilter.known();
-  const selected = tf.all === false ? (tf.names || []) : [];
+  const selected = tf.all === false ? (tf.names || []).filter(techfilter.isListed) : [];
   // A selected tech stays listed even if they haven't shown up in Fullbay lately.
   const names = [...new Set([...known.names, ...selected])].sort((a, b) => a.localeCompare(b));
   res.json({ all: tf.all !== false, selected, names, updatedAt: known.updatedAt });
