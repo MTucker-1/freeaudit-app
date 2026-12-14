@@ -2067,6 +2067,12 @@ async function runNotesProbe(page, context) {
  * -------------------------------------------------------------------------- */
 /* The customer box: who the order is for, as Fullbay names the customer on the
  * SO ("5F Leasing, LLC", "Amazon"...). A blank read says so rather than vanishing. */
+/* Amazon orders carry no MT: their PO comes from FleetNet and is typed in by
+ * hand. A clean Amazon order is shown yellow with a reminder to check it. */
+const isAmazon = (name) => /\bamazon\b/i.test(String(name || ''));
+const AMAZON_PO_NOTE = 'Make sure the PO from FleetNet was entered.';
+const amazonReminder = (r) => !r.error && !(r.findings || []).length && isAmazon(r.customerName);
+
 function custBadgeHtml(name) {
   const n = String(name || '').trim();
   if (!n) return '<span class="cust unknown" title="The customer could not be read from this order">Customer: unknown</span>';
@@ -2100,7 +2106,7 @@ function writeCsv(results) {
       extra.check, extra.sev,
       csvCell(extra.title), csvCell(extra.detail), csvCell(r.url)].join(',');
     if (!r.findings.length) {
-      lines.push(base({ tech: allTechs, check: '', sev: '', title: r.error ? 'ERROR' : 'OK', detail: r.error || 'No issues found' }));
+      lines.push(base({ tech: allTechs, check: '', sev: '', title: r.error ? 'ERROR' : 'OK', detail: r.error || (amazonReminder(r) ? AMAZON_PO_NOTE : 'No issues found') }));
     } else {
       r.findings.forEach((f) => {
         lines.push(base({ tech: f.technician || allTechs, check: f.check, sev: f.severity, title: f.title, detail: f.detail }));
@@ -2294,7 +2300,7 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
 
   const cards = results.map((r) => {
     const sev = blocking(r).some((f) => f.severity === 'blocker') ? 'blocker'
-      : holdsBack(r) ? 'warning' : (r.error ? 'error' : 'ok');
+      : holdsBack(r) ? 'warning' : (r.error ? 'error' : amazonReminder(r) ? 'warning' : 'ok');
     const findingHtml = r.error
       ? `<div class="f err">Could not audit: ${esc(r.error)}</div>`
       : (r.findings.length
@@ -2302,7 +2308,9 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
             <span class="tag">${f.check} · ${CHECK_NAMES[f.check] || ''}</span>
             <strong>${esc(f.title)}</strong>${f.technician ? ' <span class="tech">' + esc(f.technician) + '</span>' : ''}
             <div class="det">${esc(f.detail)}</div></div>`).join('')
-        : '<div class="f ok">No issues found.</div>');
+        : amazonReminder(r)
+          ? `<div class="f po-note">${esc(AMAZON_PO_NOTE)}</div>`
+          : '<div class="f ok">No issues found.</div>');
     const techList = (r.technicians || []).join(', ');
     let sheetBadge = '';
     if (r.sheetComplete !== undefined) {
@@ -2524,6 +2532,7 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
   /* Advisory (drive time): shown in blue, deliberately NOT red or amber — the
      order is still fine to invoice, this is information about the travel billed. */
   .f.info .tag{background:#dbeafe;color:#1d4ed8}
+  .f.po-note{color:#a16207;font-weight:600;background:#fef3c7;border-radius:8px;padding:9px 12px}
   .f.ok{color:#15803d;font-weight:600}.f.err{color:#b91c1c;font-weight:600}
   .det{color:var(--dim);margin-top:2px;flex-basis:100%;font-weight:400}
   .gallery,.notes{margin-top:12px;border-top:1px solid #f0f3f8;padding-top:10px}
