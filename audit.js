@@ -1136,8 +1136,8 @@ async function runFull(page, context) {
             if (info.resolved) flagged++;
             r.findings.push({
               check: 'H', severity: 'blocker',
-              title: 'Unit number does not match Vorto',
-              detail: `${info.portalMt || mtOf(r)} is for unit ${info.portalUnit} in Vorto, but this order is unit ${unitOf(r)} in Fullbay. Correct the unit number on the order (or the MT, if it belongs to another truck).`,
+              title: 'MT number is correct, but the wrong unit number was selected on Fullbay',
+              detail: `${info.portalMt || mtOf(r)} matches Vorto, where it is for unit ${info.portalUnit}. This order has unit ${unitOf(r)} selected in Fullbay. Select ${info.portalUnit} on the order.`,
             });
           }
         }
@@ -2342,7 +2342,7 @@ function writeHtml(results, dupInfo = {}, openOrders = []) {
       if (v.where === 'unchecked') {
         vortoBadge = `<span class="sheet warn" title="${esc('Not checked: ' + (v.why || ''))}">Vorto (Not Checked)</span>`;
       } else if (v.unitMismatch) {
-        const how = `${v.portalMt || ''} is for unit ${v.portalUnit} in Vorto, but this order is unit ${r.unitNumber || ''} in Fullbay`
+        const how = `MT number is correct, but the wrong unit number was selected on Fullbay: ${v.portalMt || ''} is for unit ${v.portalUnit} in Vorto, this order has ${r.unitNumber || ''}`
           + ` (ticket is ${v.resolved ? 'resolved' : 'still ' + (v.status || 'open')})`;
         vortoBadge = `<span class="sheet no" title="${esc(how)}">Vorto (Unit Mismatch)</span>`;
       } else if (v.resolved) {
