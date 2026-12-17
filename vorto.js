@@ -106,6 +106,23 @@ function mtKey(v) {
   return String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+/*
+ * Same idea for units: "ALMZ1234DV", "almz 1234-dv" compare equal. Used to check
+ * that the MT's ticket in Vorto is for the unit the Fullbay order names — the
+ * MT can be right while the unit was typed wrong in Fullbay.
+ */
+function unitKey(v) {
+  return String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+/* Extra fields for an MT match: the portal's unit, and whether it disagrees
+ * with the unit on the order. Only a real disagreement counts — if either side
+ * has no unit there is nothing to compare. */
+function unitCheck(it, rec) {
+  const portalUnit = rec.unit || '';
+  const unitMismatch = !!(it.unit && portalUnit && unitKey(it.unit) !== unitKey(portalUnit));
+  return { portalUnit, unitMismatch };
+}
+
 function indexTickets(tickets) {
   const byUnit = new Map(); const byPid = new Map();
   for (const t of tickets) {
@@ -187,13 +204,13 @@ async function lookupOrders(items) {
         const hit = resolved.byPid.get(k);
         if (hit) {
           results[it.key] = { resolved: true, where: 'resolved', status: hit.status || 'Resolved',
-            portalMt: hit.pid || it.mt, matchedBy: 'mt' };
+            portalMt: hit.pid || it.mt, matchedBy: 'mt', ...unitCheck(it, hit) };
           continue;
         }
         const openHit = open.byPid.get(k);
         if (openHit) {
           results[it.key] = { resolved: false, where: 'open', status: openHit.status || 'Open',
-            portalMt: openHit.pid || it.mt, matchedBy: 'mt' };
+            portalMt: openHit.pid || it.mt, matchedBy: 'mt', ...unitCheck(it, openHit) };
           continue;
         }
         // This exact MT is in neither view. Not "resolved via the unit" — the MT
