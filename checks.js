@@ -81,6 +81,15 @@ const LABOUR_ONLY_REPAIRS = [
 // consumes a part however the complaint was worded.
 const PART_FITTED_RE = /\b(replac(e|ed|ing|ement)|install(ed|ing)?|new\s+\w+|swap(ped)?|fitted)\b/i;
 
+/*
+ * Decal installs ("5F - GAT DECAL INSTALL"). The decals are not billed as a
+ * part, so No Parts is correct, and one photo of the finished decal is enough.
+ * Kept apart from LABOUR_ONLY_REPAIRS: "install" would trip PART_FITTED_RE.
+ * An item with no photo at all is still flagged.
+ */
+const DECAL_RE = /\bdecals?\b/i;
+function isDecalInstall(note) { return DECAL_RE.test(note || ''); }
+
 function isLabourOnlyRepair(note) {
   const n = note || '';
   if (PART_FITTED_RE.test(n)) return false;
@@ -311,7 +320,8 @@ function runAudit(so, opts = {}) {
                 : '. Before/after repair photos expected.'),
           });
         }
-      } else if (cls.isRepair && ai.photoCount !== null && ai.photoCount < 2) {
+      } else if (cls.isRepair && ai.photoCount !== null && ai.photoCount < 2
+          && !isDecalInstall(ai.originalNote)) {
         findings.push({
           check: 'A', severity: 'blocker', technician: tech,
           title: 'Only ' + ai.photoCount + ' photo on ' + label,
@@ -330,6 +340,7 @@ function runAudit(so, opts = {}) {
         && !isShopSupply(ai.originalNote) && !rrExcusesNoParts(ai) && !notesJustifyNoParts(ai.notes)
         // Heating and straightening bent metal, welding, realigning: labour only.
         && !isLabourOnlyRepair(ai.originalNote)
+        && !isDecalInstall(ai.originalNote)
         && !siblingCarriesParts(so, ai)
         // A tyre-pressure check reads as a repair only because "tire" is a repair
         // keyword. It consumes no parts, so it must not be flagged for missing them.
@@ -444,6 +455,7 @@ function runOpenAudit(so, opts = {}) {
         && !rrExcusesNoParts(ai) && !isShopSupply(ai.originalNote)
         && !isZeroHourService(ai.originalNote) && !notesJustifyNoParts(ai.notes)
         && !isLabourOnlyRepair(ai.originalNote)
+        && !isDecalInstall(ai.originalNote)
         && !siblingCarriesParts(so, ai)) {
       findings.push({
         check: 'O5', severity: 'warning', technician: tech,
@@ -463,7 +475,8 @@ function runOpenAudit(so, opts = {}) {
         title: 'No photos on ' + label,
         detail: `Nothing photographed yet on "${(ai.originalNote || '').slice(0, 60)}".`,
       });
-    } else if (cls.isRepair && ai.photoCount !== null && ai.photoCount < 2) {
+    } else if (cls.isRepair && ai.photoCount !== null && ai.photoCount < 2
+        && !isDecalInstall(ai.originalNote)) {
       findings.push({
         check: 'O7', severity: 'warning', technician: tech,
         title: 'Only ' + ai.photoCount + ' photo on ' + label,
